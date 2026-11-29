@@ -37,10 +37,16 @@ public class LocalAuthService {
      */
     public User authenticateLocal(LocalLoginRequest request) {
         String identifier = request.getIdentifier().trim();
-        // 학번 또는 이메일로 사용자 조회 (이메일은 대소문자 구분 없이 저장된 정규화 값으로 조회)
-        User user = userRepository.findByStudentNo(identifier)
-                .orElseGet(() -> userRepository.findBySchoolEmail(SchoolEmailPolicy.canonical(identifier))
-                        .orElseThrow(() -> new IllegalArgumentException("존재하지 않는 사용자 계정입니다.")));
+        // '@'가 있으면 이메일로만, 없으면 학번으로만 조회한다. 학번 칸에 남의 이메일을 넣어 가입한 계정이
+        // 그 사람의 이메일 로그인을 가로채지 못하게 한다. 이메일은 정규화(소문자) 값으로 조회한다.
+        User user = (identifier.contains("@")
+                ? userRepository.findBySchoolEmail(SchoolEmailPolicy.canonical(identifier))
+                : userRepository.findByStudentNo(identifier))
+                .orElseGet(() -> {
+                    // 없는 계정도 bcrypt 비교를 한 번 해서, 응답 시간으로 가입 여부를 알 수 없게 한다.
+                    passwordEncoder.matches(request.getPassword(), dummyHash());
+                    throw new IllegalArgumentException("존재하지 않는 사용자 계정입니다.");
+                });
 
         // 정지·탈퇴 계정은 비밀번호를 검사하지 않고, 실패 횟수·잠금·마지막 로그인 시각도 바꾸지 않는다.
         if (user.getStatus() != UserStatus.ACTIVE) {
@@ -98,6 +104,13 @@ public class LocalAuthService {
     private record Result(Outcome outcome, User user) {}
 
     private static final String LOCKED_MESSAGE = "계정이 임시 잠금 상태입니다. 잠시 후 다시 시도해주세요.";
+
+    private volatile String dummyHash;
+    private String dummyHash() {
+        String hash = dummyHash;
+        if (hash == null) dummyHash = hash = passwordEncoder.encode("timing-equalizer-" + java.util.UUID.randomUUID());
+        return hash;
+    }
 
     private LocalDateTime now() { return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC); }
 }

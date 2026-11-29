@@ -66,11 +66,13 @@ public class SchoolEmailAuthService {
     /**
      * [2단계: 사용자가 입력한 인증코드 검증]
      * 5분 유효, 5회 틀리면 코드 폐기. 성공하면 30분 동안 가입할 수 있다.
+     * 정규화한 이메일을 돌려주며, 컨트롤러가 이 값을 인증한 브라우저 세션에 남긴다.
      */
-    public void verifyCode(VerifyMailCodeRequest request) {
+    public String verifyCode(VerifyMailCodeRequest request) {
         String email = emailPolicy.normalize(request.getSchoolEmail());
         verificationStore.verify(Purpose.SIGN_UP, email, request.getCode());
         verificationStore.markVerified(Purpose.SIGN_UP, email);
+        return email;
     }
 
     /**
@@ -78,9 +80,12 @@ public class SchoolEmailAuthService {
      * USERS ➔ USER_AUTH ➔ LOCAL_CREDENTIAL을 하나의 트랜잭션으로 저장한다. 어느 단계든 실패하면
      * 모두 롤백되고, 소비한 인증 상태를 되돌려 다시 시도할 수 있다. 같은 인증으로 동시에 요청하면
      * 한 요청만 인증 상태를 가져간다.
+     * verifiedInSession은 이 요청의 세션에서 인증번호를 확인한 이메일이다. 다른 브라우저(세션)에서
+     * 인증한 이메일로는 가입할 수 없다.
      */
-    public User registerWithSchoolEmail(SchoolRegisterRequest request) {
+    public User registerWithSchoolEmail(SchoolRegisterRequest request, String verifiedInSession) {
         String email = emailPolicy.normalize(request.getSchoolEmail());
+        if (!email.equals(verifiedInSession)) throw new AuthException(AuthErrorCode.EMAIL_NOT_VERIFIED);
         String studentNo = request.getStudentNo().trim();
         PasswordPolicy.validate(request.getPassword());
         // 인증하지 않은 요청은 bcrypt 계산 전에 거절한다. (최종 판정은 아래에서 인증 상태를 가져갈 때 한다)

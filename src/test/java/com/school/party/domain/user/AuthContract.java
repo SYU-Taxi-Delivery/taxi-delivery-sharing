@@ -83,13 +83,16 @@ public abstract class AuthContract {
     @Autowired protected LocalCredentialRepository credentials;
     @Autowired protected PostRepository posts;
     @Autowired protected ParticipationRepository participations;
-    @Autowired protected PasswordEncoder encoder;
+    @MockitoSpyBean protected PasswordEncoder encoder;
     @Autowired protected LocalAuthService localAuth;
     @Autowired protected PostLifecycleService lifecycle;
     @MockitoBean protected JavaMailSender mail;
     @MockitoSpyBean protected LocalCredentialRepository credentialSpy;
 
-    @BeforeEach void arrange() { clean(); clock.set(NOW); reset(mail); }
+    /** The browser session used for the sign-up steps; verification only counts in the session that verified. */
+    protected MockHttpSession signupSession = new MockHttpSession();
+
+    @BeforeEach void arrange() { clean(); clock.set(NOW); reset(mail); signupSession = new MockHttpSession(); }
     @AfterEach void cleanUp() { clean(); }
 
     private void clean() {
@@ -99,7 +102,13 @@ public abstract class AuthContract {
 
     // ---------------------------------------------------------------- helpers
     protected ResultActions postJson(String path, Object body) throws Exception {
-        return mvc.perform(post(path).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        return path.startsWith("/api/auth/school-email/") ? postJson(path, body, signupSession) : postJson(path, body, null);
+    }
+
+    protected ResultActions postJson(String path, Object body, MockHttpSession session) throws Exception {
+        var request = post(path);
+        if (session != null) request.session(session);
+        return mvc.perform(request.with(csrf()).contentType(MediaType.APPLICATION_JSON)
             .content(body instanceof String s ? s : mapper.writeValueAsString(body)));
     }
 
@@ -545,8 +554,10 @@ public abstract class AuthContract {
         List<Callable<String>> tasks = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             String email = "race" + i + "@syuin.ac.kr";
+            MockHttpSession browser = signupSession = new MockHttpSession(); // each student signs up in their own browser
             verifiedSignup(email);
-            tasks.add(() -> httpAttempt(() -> register("20240060", email, PASSWORD)));
+            tasks.add(() -> httpAttempt(() -> postJson("/api/auth/school-email/register",
+                Map.of("studentNo", "20240060", "name", "학생20240060", "schoolEmail", email, "password", PASSWORD), browser)));
         }
         List<String> results = compete(tasks);
         assertThat(Collections.frequency(results, "OK")).as(results.toString()).isEqualTo(1);
@@ -648,6 +659,67 @@ public abstract class AuthContract {
     }
 
     /** Test-only admin endpoint used to check URL-level role rules. Not packaged into the app. */
+    // ------------------------------------------------- 인증 우회 보완 (프론트 변경 없음)
+
+    @Test void SEC01_verificationOnlyCountsInTheBrowserSessionThatVerified() throws Exception {
+        String victim = "victim-sec01@syuin.ac.kr";
+        verifiedSignup(victim);
+        // 인증번호를 모르는 다른 브라우저(새 세션, 세션 없음)는 그 이메일로 가입할 수 없다.
+        postJson("/api/auth/school-email/register", Map.of("studentNo", "99990001", "name", "공격자",
+            "schoolEmail", victim, "password", "Attacker-pass1"), new MockHttpSession())
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.code").value("EMAIL_NOT_VERIFIED"));
+        mvc.perform(post("/api/auth/school-email/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(Map.of("studentNo", "99990002", "name", "공격자",
+                "schoolEmail", victim, "password", "Attacker-pass1"))))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.code").value("EMAIL_NOT_VERIFIED"));
+        assertThat(count("users")).isZero();
+        // 같은 세션에서 인증한 이메일과 다른 이메일로도 가입할 수 없다.
+        register("20249998", "someone-else@syuin.ac.kr", PASSWORD).andExpect(status().isForbidden());
+        // 인증한 본인은 그대로 가입할 수 있다.
+        register("20249999", victim, PASSWORD).andExpect(status().isOk());
+        assertThat(users.findBySchoolEmail(victim)).isPresent();
+    }
+
+    @Test void SEC02_passwordResetRevokesSessionsOpenedWithTheOldPassword() throws Exception {
+        String email = "sec02@syuin.ac.kr";
+        registered("20240902", email);
+        MockHttpSession old = new MockHttpSession();
+        postJson("/api/auth/local/login", Map.of("identifier", email, "password", PASSWORD), old).andExpect(status().isOk());
+        mvc.perform(get("/api/users/me/participations").session(old)).andExpect(status().isOk());
+        reset(mail);
+        postJson("/api/auth/password-reset/send-code", Map.of("schoolEmail", email)).andExpect(status().isOk());
+        postJson("/api/auth/password-reset/confirm", Map.of("schoolEmail", email, "code", lastCode(email),
+            "newPassword", "Brand-new-pass1")).andExpect(status().isOk());
+        mvc.perform(get("/api/users/me/participations").session(old)).andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.error.code").value("AUTHENTICATION_REQUIRED"));
+        assertThat(old.isInvalid()).isTrue();
+        // 새 비밀번호로 새로 로그인한 세션은 정상 동작한다.
+        MockHttpSession fresh = new MockHttpSession();
+        postJson("/api/auth/local/login", Map.of("identifier", email, "password", "Brand-new-pass1"), fresh).andExpect(status().isOk());
+        mvc.perform(get("/api/users/me/participations").session(fresh)).andExpect(status().isOk());
+    }
+
+    @Test void SEC03_studentNumberCannotShadowSomeoneElsesEmailLogin() throws Exception {
+        String victim = "v3@syuin.ac.kr";
+        registered("20240903", victim);
+        String attacker = "att3@syuin.ac.kr";
+        verifiedSignup(attacker);
+        // 학번에 '@'를 넣어 가입할 수 없다.
+        register(victim, attacker, "Attacker-pass1").andExpect(status().isBadRequest());
+        // 예전 데이터에 '@'가 든 학번이 남아 있어도, '@'가 있는 입력은 이메일로만 찾는다.
+        User legacy = account(victim, Role.STUDENT, UserStatus.ACTIVE);
+        assertThat(legacy.getStudentNo()).isEqualTo(victim);
+        login(victim, PASSWORD).andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(users.findBySchoolEmail(victim).orElseThrow().getId().toString()));
+        login("20240903", PASSWORD).andExpect(status().isOk());
+    }
+
+    @Test void SEC04_unknownAccountsStillPayForAPasswordComparison() throws Exception {
+        clearInvocations(encoder);
+        login("nobody@syuin.ac.kr", "Wrong-pass1").andExpect(status().isUnauthorized());
+        login("00000000", "Wrong-pass1").andExpect(status().isUnauthorized());
+        verify(encoder, org.mockito.Mockito.times(2)).matches(org.mockito.ArgumentMatchers.eq("Wrong-pass1"), any());
+    }
+
     @RestController
     public static class RoleProbeController {
         @GetMapping("/api/admin/role-probe") String probe() { return "admin-ok"; }

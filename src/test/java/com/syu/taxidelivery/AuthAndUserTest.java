@@ -101,7 +101,7 @@ class AuthAndUserTest {
         ReflectionTestUtils.setField(regReq, "schoolEmail", "20230001@syuin.ac.kr");
         ReflectionTestUtils.setField(regReq, "password", "password123!");
 
-        rejects(AuthErrorCode.EMAIL_NOT_VERIFIED, () -> schoolEmailAuthService.registerWithSchoolEmail(regReq));
+        rejects(AuthErrorCode.EMAIL_NOT_VERIFIED, () -> schoolEmailAuthService.registerWithSchoolEmail(regReq, null));
         verifyNoInteractions(userAuthRepository, localCredentialRepository);
     }
 }

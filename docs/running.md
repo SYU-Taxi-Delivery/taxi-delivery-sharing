@@ -44,13 +44,13 @@ Docker가 있으면 `./gradlew.bat mysqlTest`로 MySQL 8.4 계약 테스트를 �
 ## 실제 학교 계정 로그인
 
 1. `GET /api/csrf`에서 토큰과 쿠키를 받고, 변경 요청에 반환된 headerName/token을 전달한다.
-2. 기존 `/api/auth/school-email/send-code`, `/verify-code`, `/register`로 이메일 인증과 회원가입을 완료한다. 모두 POST JSON 요청이다.
-3. `POST /api/auth/local/login`에 `{"identifier":"학번 또는 학교 이메일","password":"가입한 비밀번호"}`를 보낸다. CSRF 토큰과 쿠키를 포함한다.
+2. 기존 `/api/auth/school-email/send-code`, `/verify-code`, `/register`로 이메일 인증과 회원가입을 완료한다. 모두 POST JSON 요청이다. 인증 완료는 `verify-code`를 호출한 브라우저 세션(JSESSIONID 쿠키)에만 남으므로 `register`는 같은 세션(같은 쿠키)으로 보내야 한다. 다른 브라우저에서 같은 이메일로 가입하면 403 `EMAIL_NOT_VERIFIED`다.
+3. `POST /api/auth/local/login`에 `{"identifier":"학번 또는 학교 이메일","password":"가입한 비밀번호"}`를 보낸다. `@`가 들어 있으면 학교 이메일로만, 없으면 학번으로만 찾는다(가입 시 학번에는 `@`를 쓸 수 없다). CSRF 토큰과 쿠키를 포함한다.
 4. 서버는 기존 LocalAuthService/LOCAL_CREDENTIAL로 비밀번호·잠금을 검증하고 ACTIVE 계정의 사용자 ID를 세션에 저장한다. 응답은 `{"userId":"...","name":"...","role":"STUDENT"}`다.
 5. 반환된 JSESSIONID 쿠키로 모집글·참여 API에 접근한다. 로그인 시 세션 ID와 CSRF 토큰이 갱신되므로 `GET /api/csrf`를 다시 호출한 뒤 쓰기 요청을 보낸다.
 6. 로그아웃은 CSRF 토큰을 포함한 `POST /logout`이다. 세션을 무효화하고 CSRF 쿠키를 삭제하며 현재 응답은 302 리다이렉트다. 다음 로그인 전 `GET /api/csrf`를 다시 호출한다.
 
-7. 비밀번호 재설정은 `POST /api/auth/password-reset/send-code` `{"schoolEmail":"..."}` → 메일의 6자리 코드로 `POST /api/auth/password-reset/confirm` `{"schoolEmail":"...","code":"123456","newPassword":"..."}`다. 둘 다 CSRF 토큰이 필요하다. 재설정이 끝나면 실패 횟수와 잠금이 풀린다.
+7. 비밀번호 재설정은 `POST /api/auth/password-reset/send-code` `{"schoolEmail":"..."}` → 메일의 6자리 코드로 `POST /api/auth/password-reset/confirm` `{"schoolEmail":"...","code":"123456","newPassword":"..."}`다. 둘 다 CSRF 토큰이 필요하다. 재설정이 끝나면 실패 횟수와 잠금이 풀리고, 이전 비밀번호로 로그인해 둔 세션은 다음 요청에서 401 `AUTHENTICATION_REQUIRED`로 끊긴다.
 
 학교 이메일은 공백 제거·소문자 변환 후 `syuin.ac.kr` 또는 `syu.ac.kr`만 허용한다(`app.auth.school-email.allowed-domains`로 변경). 인증 코드는 5분 유효, 5회 오입력 시 폐기, 60초 안 재요청 불가이며 인증 완료 후 30분 안에 가입해야 한다. 비밀번호는 8~64자, 72바이트 이하다. 인증 API 오류는 모집글 API와 같은 `{"error":{"code":...},"meta":...}` 형식이다. `/api/admin/**`는 ADMIN 역할만 접근할 수 있다. 자세한 내용은 [5주차 인증 점검](revalidation/auth-week5-2026-11-09.md)을 참고한다.
 
