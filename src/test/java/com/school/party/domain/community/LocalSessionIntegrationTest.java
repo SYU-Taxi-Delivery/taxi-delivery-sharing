@@ -54,14 +54,15 @@ class LocalSessionIntegrationTest {
         return mapper.writeValueAsString(Map.of("identifier", "session-test", "password", password));
     }
     @Test void schoolRegistrationLoginAndPostCreationShareTeamUserId() throws Exception {
-        mvc.perform(post("/api/auth/school-email/send-code").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        MockHttpSession signup = new MockHttpSession();
+        mvc.perform(post("/api/auth/school-email/send-code").session(signup).with(csrf()).contentType(MediaType.APPLICATION_JSON)
             .content("{\"schoolEmail\":\"registered@syu.ac.kr\"}")).andExpect(status().isOk());
         var message = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mail).send(message.capture());
         String code = message.getValue().getText().split("\\[")[1].substring(0, 6);
-        mvc.perform(post("/api/auth/school-email/verify-code").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/auth/school-email/verify-code").session(signup).with(csrf()).contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(Map.of("schoolEmail", "registered@syu.ac.kr", "code", code)))).andExpect(status().isOk());
-        String registered = mvc.perform(post("/api/auth/school-email/register").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        String registered = mvc.perform(post("/api/auth/school-email/register").session(signup).with(csrf()).contentType(MediaType.APPLICATION_JSON)
             .content("{\"studentNo\":\"registered\",\"name\":\"등록학생\",\"schoolEmail\":\"registered@syu.ac.kr\",\"password\":\"test-password\"}"))
             .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         var result = mvc.perform(post("/api/auth/local/login").with(csrf()).contentType(MediaType.APPLICATION_JSON)

@@ -21,8 +21,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/auth/local")
 public class LocalSessionController {
     private final LocalAuthService auth;
+    private final CredentialFingerprint credentialFingerprint;
     private final Clock clock;
-    public LocalSessionController(LocalAuthService auth, Clock clock) { this.auth = auth; this.clock = clock; }
+    public LocalSessionController(LocalAuthService auth, CredentialFingerprint credentialFingerprint, Clock clock) {
+        this.auth = auth; this.credentialFingerprint = credentialFingerprint; this.clock = clock;
+    }
 
     @PostMapping("/login")
     public SessionUser login(@Valid @RequestBody LocalLoginRequest input,
@@ -41,6 +44,8 @@ public class LocalSessionController {
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         new HttpSessionSecurityContextRepository().saveContext(context, request, response);
+        // 로그인에 쓴 비밀번호의 지문을 세션에 남긴다. 비밀번호가 바뀌면 CurrentUser가 이 세션을 거절한다.
+        request.getSession().setAttribute(CredentialFingerprint.SESSION_ATTRIBUTE, credentialFingerprint.of(user.getId()));
         return new SessionUser(user.getId().toString(), user.getName(), user.getRole().name());
     }
     private ApiException denied() { return new ApiException(ErrorCode.AUTHENTICATION_REQUIRED, clock.instant()); }

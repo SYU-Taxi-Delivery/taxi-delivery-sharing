@@ -2,6 +2,7 @@
 package com.school.party.domain.user.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -12,6 +13,8 @@ public class SchoolRegisterRequest {
 
     @NotBlank(message = "학번은 필수 입력값입니다.")
     @Size(max = 20, message = "학번은 20자 이하입니다.")
+    // 학번에 '@'를 허용하면 다른 사람의 이메일을 학번으로 등록해 그 사람의 이메일 로그인을 가로챌 수 있다.
+    @Pattern(regexp = "[^@]*", message = "학번에는 @를 사용할 수 없습니다.")
     private String studentNo;
 
     @NotBlank(message = "이름은 필수 입력값입니다.")
